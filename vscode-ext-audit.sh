@@ -185,13 +185,15 @@ remove_list=()
 should_remove() {
     local -a ext_flags=()
     shift  # skip ext_id
-    ext_flags=("$@")
+    if [[ $# -gt 0 ]]; then
+        ext_flags=("$@")
+    fi
     if [[ ${#REMOVE_FLAGS[@]} -eq 0 ]]; then
         return 1
     fi
     for rf in "${REMOVE_FLAGS[@]}"; do
         local found=false
-        for ef in "${ext_flags[@]}"; do
+        for ef in "${ext_flags[@]+"${ext_flags[@]}"}"; do
             if [[ "$ef" == "$rf" ]]; then
                 found=true
                 break
@@ -266,7 +268,7 @@ for ext_id in "${extensions[@]}"; do
     fi
 
     # Check if this extension should be removed
-    if should_remove "$ext_id" "${flags[@]}"; then
+    if should_remove "$ext_id" "${flags[@]+"${flags[@]}"}"; then
         remove_list+=("$ext_id")
     fi
 

@@ -27,8 +27,31 @@ Extensions not found in the Marketplace (e.g., Cursor-specific or privately dist
 ## Usage
 
 ```bash
+# Run the audit
 ./vscode-ext-audit.sh
+
+# Remove old duplicate extension versions from ~/.vscode/extensions/
+./vscode-ext-audit.sh --clean
+
+# Uninstall extensions not found in the marketplace (prompts for confirmation)
+./vscode-ext-audit.sh --remove not-found
+
+# Uninstall extensions that are both unverified AND stale
+./vscode-ext-audit.sh --remove unverified,stale
+
+# Combine options
+./vscode-ext-audit.sh --clean --remove not-found
 ```
+
+### Options
+
+| Flag | Description |
+|------|-------------|
+| `--clean` | Delete older duplicate version directories from `~/.vscode/extensions/`, keeping only the newest |
+| `--remove FLAGS` | After the audit, uninstall extensions matching **all** given flags (comma-separated). Prompts for confirmation before uninstalling. |
+| `--help` | Show usage information |
+
+Available flags for `--remove`: `not-found`, `unverified`, `stale`, `low-installs`, `low-rating`, `no-ratings`, `duplicate-versions`
 
 ### Sample output
 
@@ -62,6 +85,7 @@ BATCH_SIZE=20         # extensions per API request
 3. Extracts `publisher.isDomainVerified`, install/rating statistics, and `lastUpdated` from the response
 4. Scans `~/.vscode/extensions/` for duplicate version directories
 5. Prints a color-coded table with flags and a summary
+6. Optionally cleans up duplicate versions (`--clean`) or uninstalls flagged extensions (`--remove`)
 
 ## License
 
