@@ -5,9 +5,25 @@ set -euo pipefail
 # Queries the VS Code Marketplace API to flag potentially risky extensions.
 
 CLEAN_DUPLICATES=false
-if [[ "${1:-}" == "--clean" ]]; then
-    CLEAN_DUPLICATES=true
-fi
+REMOVE_FLAGS=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --clean) CLEAN_DUPLICATES=true; shift ;;
+        --remove) shift; IFS=',' read -ra REMOVE_FLAGS <<< "$1"; shift ;;
+        --help)
+            echo "Usage: $(basename "$0") [OPTIONS]"
+            echo "  --clean              Remove old duplicate extension versions"
+            echo "  --remove FLAGS       Uninstall extensions matching ALL given flags (comma-separated)"
+            echo "                       Available flags: not-found, unverified, stale, low-installs,"
+            echo "                       low-rating, no-ratings, duplicate-versions"
+            echo "  Examples:"
+            echo "    $(basename "$0") --remove not-found"
+            echo "    $(basename "$0") --remove unverified,stale"
+            exit 0 ;;
+        *) echo "Unknown option: $1. Use --help for usage."; exit 1 ;;
+    esac
+done
 
 STALE_MONTHS=12
 MIN_INSTALLS=10000
@@ -109,16 +125,23 @@ remove_duplicates() {
     while IFS= read -r dup_name; do
         [[ -z "$dup_name" ]] && continue
         # List all version dirs for this extension, sorted by version (newest last)
-        mapfile -t versions < <(ls -1d "$ext_dir/${dup_name}"-[0-9]* 2>/dev/null | sort -t- -k2 -V)
+        versions=()
+        while IFS= read -r vdir; do
+            versions+=("$vdir")
+        done < <(ls -1d "$ext_dir/${dup_name}"-[0-9]* 2>/dev/null | sort -t- -k2 -V)
         if (( ${#versions[@]} <= 1 )); then
             continue
         fi
         # Keep the last (newest), remove the rest
-        for ((v = 0; v < ${#versions[@]} - 1; v++)); do
-            echo -e "  ${RED}Removing${RESET} ${versions[$v]##*/}"
-            rm -rf "${versions[$v]}"
+        newest="${versions[${#versions[@]}-1]}"
+        for vdir in "${versions[@]}"; do
+            if [[ "$vdir" == "$newest" ]]; then
+                continue
+            fi
+            echo -e "  ${RED}Removing${RESET} ${vdir##*/}"
+            rm -rf "$vdir"
         done
-        echo -e "  ${GREEN}Kept${RESET}    ${versions[-1]##*/}"
+        echo -e "  ${GREEN}Kept${RESET}    ${newest##*/}"
     done <<< "$duplicate_list"
     echo -e "${BOLD}Done.${RESET}\n"
 }
@@ -156,6 +179,30 @@ printf '%95s\n' '' | tr ' ' '─'
 
 flagged_count=0
 not_found_count=0
+remove_list=()
+
+# Check if extension flags match all requested remove flags
+should_remove() {
+    local -a ext_flags=()
+    shift  # skip ext_id
+    ext_flags=("$@")
+    if [[ ${#REMOVE_FLAGS[@]} -eq 0 ]]; then
+        return 1
+    fi
+    for rf in "${REMOVE_FLAGS[@]}"; do
+        local found=false
+        for ef in "${ext_flags[@]}"; do
+            if [[ "$ef" == "$rf" ]]; then
+                found=true
+                break
+            fi
+        done
+        if [[ "$found" != true ]]; then
+            return 1
+        fi
+    done
+    return 0
+}
 
 for ext_id in "${extensions[@]}"; do
     publisher=$(echo "$ext_id" | cut -d. -f1)
@@ -169,6 +216,9 @@ for ext_id in "${extensions[@]}"; do
         printf "${DIM}%-40s %-12s %-15s %-10s${RESET} ${YELLOW}not found in marketplace${RESET}\n" \
             "$ext_id" "—" "—" "—"
         ((not_found_count++)) || true
+        if should_remove "$ext_id" "not-found"; then
+            remove_list+=("$ext_id")
+        fi
         continue
     fi
 
@@ -215,6 +265,11 @@ for ext_id in "${extensions[@]}"; do
         flags+=("duplicate-versions")
     fi
 
+    # Check if this extension should be removed
+    if should_remove "$ext_id" "${flags[@]}"; then
+        remove_list+=("$ext_id")
+    fi
+
     # Format output
     if [[ "$verified" == "true" ]]; then
         ver_display="${GREEN}✓${RESET}"
@@ -245,3 +300,24 @@ if (( not_found_count > 0 )); then
     printf ", ${DIM}$not_found_count not found in marketplace${RESET}"
 fi
 printf "\n\n"
+
+# Remove flagged extensions
+if [[ ${#remove_list[@]} -gt 0 ]]; then
+    echo -e "${BOLD}Extensions matching --remove ${REMOVE_FLAGS[*]}:${RESET}"
+    for ext_id in "${remove_list[@]}"; do
+        echo "  $ext_id"
+    done
+    echo ""
+    read -rp "Uninstall these ${#remove_list[@]} extension(s)? [y/N] " confirm
+    if [[ "$confirm" =~ ^[Yy]$ ]]; then
+        for ext_id in "${remove_list[@]}"; do
+            echo -e "  ${RED}Uninstalling${RESET} $ext_id..."
+            code --uninstall-extension "$ext_id" 2>/dev/null || echo "    Failed to uninstall $ext_id"
+        done
+        echo -e "${BOLD}Done.${RESET}"
+    else
+        echo "Aborted."
+    fi
+elif [[ ${#REMOVE_FLAGS[@]} -gt 0 ]]; then
+    echo "No extensions matched --remove ${REMOVE_FLAGS[*]}"
+fi
